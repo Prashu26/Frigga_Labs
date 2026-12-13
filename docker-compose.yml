@@ -1,0 +1,78 @@
+name: pulswatch
+
+services:
+  mongo:
+    image: mongo:7.0
+    restart: unless-stopped
+    volumes:
+      - mongo-data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - pulswatch-net
+
+  api:
+    build:
+      context: ./server
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    init: true
+    environment:
+      NODE_ENV: production
+      PORT: 5000
+      MONGODB_URI: mongodb://mongo:27017/pulswatch
+      JWT_SECRET: "${JWT_SECRET:?JWT_SECRET is required - copy .env.example to .env}"
+      JWT_EXPIRES_IN: "${JWT_EXPIRES_IN:-7d}"
+      CORS_ORIGINS: "${CORS_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173}"
+      ALLOW_PRIVATE_URLS: "${ALLOW_PRIVATE_URLS:-true}"
+      TRUST_PROXY: "${TRUST_PROXY:-1}"
+      PROBE_CONCURRENCY: "${PROBE_CONCURRENCY:-5}"
+      SCHEDULER_TICK_MS: "${SCHEDULER_TICK_MS:-5000}"
+      LOG_LEVEL: "${LOG_LEVEL:-info}"
+      SEED_DEMO_NAME: "${SEED_DEMO_NAME:-Demo User}"
+      SEED_DEMO_EMAIL: "${SEED_DEMO_EMAIL:-demo@pulswatch.app}"
+      SEED_DEMO_PASSWORD: "${SEED_DEMO_PASSWORD:-Demo1234!}"
+    ports:
+      - "${API_HOST_PORT:-5000}:5000"
+    depends_on:
+      mongo:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:5000/api/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    networks:
+      - pulswatch-net
+
+  client:
+    build:
+      context: ./client
+      dockerfile: Dockerfile
+      args:
+        VITE_API_BASE_URL: /api
+        VITE_DEMO_NAME: "${SEED_DEMO_NAME:-Demo User}"
+        VITE_DEMO_EMAIL: "${SEED_DEMO_EMAIL:-demo@pulswatch.app}"
+        VITE_DEMO_PASSWORD: "${SEED_DEMO_PASSWORD:-Demo1234!}"
+    restart: unless-stopped
+    ports:
+      - "${CLIENT_HOST_PORT:-5173}:80"
+    depends_on:
+      api:
+        condition: service_healthy
+    networks:
+      - pulswatch-net
+
+volumes:
+  mongo-data:
+    name: pulswatch-mongo-data
+
+networks:
+  pulswatch-net:
+    name: pulswatch-net
+    driver: bridge
